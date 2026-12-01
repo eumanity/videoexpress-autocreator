@@ -32,8 +32,10 @@ class FilmStudioTests(unittest.TestCase):
 
     def test_project_and_scene_edits_persist(self):
         project = filmstudio.create_project("", "A night-shift courier finds a lost key.")
+        self.assertEqual(project["visual_style"], "papercraft")
         changed = filmstudio.update_project(project["slug"], {
             "title": "The Lost Key",
+            "visual_style": "noir",
             "characters": [{"name": "Mara", "description": "A tired courier in a yellow coat"}],
             "scenes": [{
                 "title": "The find",
@@ -48,6 +50,7 @@ class FilmStudioTests(unittest.TestCase):
         })
         reopened = filmstudio.get_project(project["slug"])
         self.assertEqual(changed["title"], "The Lost Key")
+        self.assertEqual(reopened["visual_style"], "noir")
         self.assertEqual(reopened["scenes"][0]["characters"], ["Mara"])
         self.assertEqual(filmstudio.list_projects()[0]["slug"], project["slug"])
 
@@ -61,6 +64,8 @@ class FilmStudioTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "cannot exceed"):
             filmstudio.update_project(project["slug"], {"scenes": scenes})
+        with self.assertRaisesRegex(ValueError, "visual_style"):
+            filmstudio.update_project(project["slug"], {"visual_style": "unrecognized"})
 
     def test_studio_page_and_project_api(self):
         from _videoexpress_autocreator_test.server import app

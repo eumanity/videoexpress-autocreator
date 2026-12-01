@@ -10,6 +10,89 @@ function includesAny(text, words) {
     return words.some(word => text.includes(word));
 }
 
+const STYLE_PRESETS = {
+    papercraft: {
+        label: 'Papercraft',
+        saturation: 1,
+        lightness: 0,
+        ambient: 1.45,
+        ambientSky: '#d9e3ff',
+        ambientGround: '#57463e',
+        key: '#ffd18a',
+        keyIntensity: 3.1,
+        exposure: 1.12,
+        outlines: true,
+        backgrounds: {
+            forest: '#21372f', rooftop: '#24283f', interior: '#382e37',
+            city: '#20263b', landscape: '#263447',
+        },
+    },
+    noir: {
+        label: 'Film noir',
+        saturation: 0,
+        lightness: -0.12,
+        ambient: 0.78,
+        ambientSky: '#aeb6c4',
+        ambientGround: '#24242a',
+        key: '#f0f1f5',
+        keyIntensity: 4.1,
+        exposure: 0.94,
+        outlines: false,
+        backgrounds: {
+            forest: '#111714', rooftop: '#12131a', interior: '#171719',
+            city: '#12141a', landscape: '#17191d',
+        },
+    },
+    neon: {
+        label: 'Neon night',
+        saturation: 1.25,
+        lightness: -0.08,
+        ambient: 0.82,
+        ambientSky: '#9e9cff',
+        ambientGround: '#181226',
+        key: '#ff63d8',
+        keyIntensity: 2.8,
+        exposure: 1.2,
+        outlines: false,
+        backgrounds: {
+            forest: '#101c24', rooftop: '#17102c', interior: '#1c1230',
+            city: '#100e24', landscape: '#10192a',
+        },
+    },
+    storybook: {
+        label: 'Storybook',
+        saturation: 0.72,
+        lightness: 0.12,
+        ambient: 1.85,
+        ambientSky: '#fff0d9',
+        ambientGround: '#80705b',
+        key: '#ffd39a',
+        keyIntensity: 2.35,
+        exposure: 1.16,
+        outlines: false,
+        backgrounds: {
+            forest: '#738875', rooftop: '#8295aa', interior: '#b28e78',
+            city: '#8295aa', landscape: '#89a5a0',
+        },
+    },
+    clay: {
+        label: 'Matte miniature',
+        saturation: 0.82,
+        lightness: 0.06,
+        ambient: 1.55,
+        ambientSky: '#ffe2bd',
+        ambientGround: '#655044',
+        key: '#ffc486',
+        keyIntensity: 2.55,
+        exposure: 1.08,
+        outlines: false,
+        backgrounds: {
+            forest: '#4f6650', rooftop: '#62545b', interior: '#795b4b',
+            city: '#4d5260', landscape: '#78846b',
+        },
+    },
+};
+
 export function describeScene(scene = {}, characters = []) {
     const location = String(scene.location || '').toLowerCase();
     const text = `${location} ${scene.action || ''} ${scene.dialogue || ''}`.toLowerCase();
@@ -95,7 +178,9 @@ export function createFilmPreview(canvas) {
     const figures = [];
     const orbit = { yaw: 0, pitch: 0.12, wheel: 1, distance: 1, light: 0.85 };
     let descriptor = describeScene();
+    let visualStyle = 'papercraft';
     let source = {};
+    let sourceCharacters = [];
     let cacheKey = '';
     let disposed = false;
     let dragging = false;
@@ -114,7 +199,7 @@ export function createFilmPreview(canvas) {
         const object = new THREE.Mesh(geometry, material);
         object.position.set(x, y, z);
         addObject(object);
-        if (outline) {
+        if (outline && STYLE_PRESETS[visualStyle].outlines) {
             const edges = new THREE.LineSegments(
                 new THREE.EdgesGeometry(geometry),
                 new THREE.LineBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.48) }),
@@ -275,8 +360,9 @@ export function createFilmPreview(canvas) {
 
     function rebuild(nextScene, characters) {
         source = nextScene || {};
+        sourceCharacters = characters || [];
         descriptor = describeScene(source, characters || []);
-        const newKey = JSON.stringify([source, characters]);
+        const newKey = JSON.stringify([source, characters, visualStyle]);
         if (newKey === cacheKey) return;
         cacheKey = newKey;
         while (stage.children.length) {
@@ -288,17 +374,53 @@ export function createFilmPreview(canvas) {
             });
         }
         figures.length = 0;
-        const moodColors = {
-            forest: '#21372f', rooftop: '#24283f', interior: '#382e37',
-            city: '#20263b', landscape: '#263447',
-        };
-        scene.background.set(moodColors[descriptor.setType]);
         makeSet();
         makeProps();
         descriptor.people.forEach(makeCharacter);
+        applyStyle();
     }
 
-    function setScene(sceneData, characters) {
+    function applyStyle() {
+        const style = STYLE_PRESETS[visualStyle];
+        scene.background.set(style.backgrounds[descriptor.setType]);
+        ambient.color.set(style.ambientSky);
+        ambient.groundColor.set(style.ambientGround);
+        ambient.intensity = style.ambient;
+        keyLight.color.set(style.key);
+        renderer.toneMappingExposure = style.exposure;
+        stage.traverse(object => {
+            if (object.isLineSegments) {
+                object.visible = style.outlines;
+                return;
+            }
+            const materials = Array.isArray(object.material) ? object.material : [object.material];
+            for (const material of materials) {
+                if (!material?.color) continue;
+                const hsl = {};
+                material.color.getHSL(hsl);
+                material.color.setHSL(
+                    hsl.h,
+                    hsl.s * style.saturation,
+                    Math.max(0, Math.min(1, hsl.l + style.lightness)),
+                );
+                if ('roughness' in material) material.roughness = visualStyle === 'clay' ? 1 : 0.88;
+                if ('flatShading' in material) {
+                    material.flatShading = visualStyle !== 'clay';
+                    material.needsUpdate = true;
+                }
+                if (visualStyle === 'neon' && material.emissive) {
+                    material.emissive.copy(material.color);
+                    material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.2);
+                } else if (visualStyle === 'noir' && material.emissive) {
+                    material.emissive.set('#000000');
+                    material.emissiveIntensity = 0;
+                }
+            }
+        });
+    }
+
+    function setScene(sceneData, characters, style) {
+        if (STYLE_PRESETS[style]) visualStyle = style;
         rebuild(sceneData, characters);
     }
 
@@ -335,7 +457,7 @@ export function createFilmPreview(canvas) {
         camera.lookAt(targetX, targetY, 0);
         keyLight.position.set(descriptor.lightDirection === 'left' ? -6 : descriptor.lightDirection === 'right' ? 6 : 3,
             9, descriptor.lightDirection === 'back' ? -7 : 5);
-        keyLight.intensity = 3.1 * orbit.light;
+        keyLight.intensity = STYLE_PRESETS[visualStyle].keyIntensity * orbit.light;
         figures.forEach((figure, index) => {
             figure.position.y = Math.sin(t * 1.35 + index) * 0.035;
             figure.rotation.y = Math.sin(t * 0.45 + index) * 0.025;
@@ -370,6 +492,7 @@ export function createFilmPreview(canvas) {
 
     return {
         setScene,
+        getStyles() { return Object.keys(STYLE_PRESETS).map(key => ({ key, label: STYLE_PRESETS[key].label })); },
         resize,
         setDistance(value) { orbit.distance = Math.max(0.7, Math.min(1.45, Number(value) / 100)); },
         setLight(value) { orbit.light = Math.max(0.35, Math.min(1.3, Number(value) / 100)); },

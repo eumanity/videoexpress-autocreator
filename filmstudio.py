@@ -18,6 +18,7 @@ STUDIO_HOME = HOME / "film-studio"
 _lock = threading.RLock()
 _SCENE_LIMIT = 12
 _FILM_LIMIT_SECONDS = 120
+_VISUAL_STYLES = frozenset({"papercraft", "noir", "neon", "storybook", "clay"})
 
 _SYSTEM = """You are an original short-film screenwriter and visual director. Create a compact,
 original screenplay and a practical shot list for a short film. Return JSON only. Avoid copying
@@ -181,6 +182,7 @@ def create_project(title: str, premise: str) -> dict:
             "premise": premise,
             "logline": "",
             "screenplay": "",
+            "visual_style": "papercraft",
             "characters": [],
             "scenes": _starter_scenes(premise),
             "created": time.time(),
@@ -236,6 +238,11 @@ def update_project(slug: str, data: dict) -> dict:
                 if not isinstance(data[field], str):
                     raise ValueError(f"{field} must be text.")
                 state[field] = data[field].strip()[:limits[field]]
+        if "visual_style" in data:
+            visual_style = data["visual_style"]
+            if not isinstance(visual_style, str) or visual_style not in _VISUAL_STYLES:
+                raise ValueError(f"visual_style must be one of: {', '.join(sorted(_VISUAL_STYLES))}.")
+            state["visual_style"] = visual_style
         if "characters" in data:
             chars = data["characters"]
             if not isinstance(chars, list) or len(chars) > 12:
