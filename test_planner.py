@@ -147,7 +147,44 @@ class ExportPartitionTests(unittest.TestCase):
         self.assertIn("gibberish", tall_system)
         self.assertIn("9:16 vertical", screenplay_task)
         self.assertIn("9:16 vertical", shots_system)
-        self.assertIn("text-free", screenplay_system.lower())
+        self.assertIn("every language and writing system", screenplay_system)
+        self.assertIn("any language or writing system", tall_system)
+        self.assertIn("invented/gibberish", tall_system)
+        self.assertIn("one short English phrase stated in", screenplay_system)
+
+    def test_final_image_and_video_prompts_forbid_foreign_or_gibberish_text(self):
+        scene = {
+            "n": 1, "len": 5, "image": "A person walks past a shop sign.",
+            "ctx": "A city street", "shots": [{"camera": "SLOW PUSH-IN", "action": "The person walks forward."}],
+        }
+        analysis = {"visual_style": "A cinematic illustration.", "tokens": []}
+        image_prompt = brain.build_image_prompt(scene, analysis, planner.expand)
+        video_prompt = brain.build_video_prompt(
+            scene, analysis, "photoreal", planner.expand, planner.shots_text
+        )
+
+        for prompt in (image_prompt, video_prompt):
+            with self.subTest(prompt=prompt[:40]):
+                self.assertIn("every language and writing system", prompt)
+                self.assertIn("invented or gibberish glyphs", prompt)
+                self.assertIn("one short English phrase stated in", prompt)
+                self.assertIn("render no other text", prompt)
+
+    def test_dialogue_video_prompts_share_the_same_text_policy(self):
+        scene = {
+            "len": 5, "shots": [{"camera": "MEDIUM SHOT", "action": "The character speaks."}],
+            "speaker": "HERO", "line": "Hello there.", "delivery": "calm",
+        }
+        analysis = {"tokens": [{"key": "HERO", "name": "Hero", "look": "A friendly person."}]}
+
+        for voice_mode in ("exact", "ai"):
+            prompt = screenplay.shot_video_prompt(
+                scene, analysis, "photoreal", planner.expand, voice_mode
+            )
+            with self.subTest(voice_mode=voice_mode):
+                self.assertIn("every language and writing system", prompt)
+                self.assertIn("invented or gibberish glyphs", prompt)
+                self.assertIn("render no other text", prompt)
 
     def test_pipeline_passes_project_aspect_to_scene_prompt_generation(self):
         class FakeBrain:

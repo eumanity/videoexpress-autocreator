@@ -28,6 +28,9 @@ class SceneRewriteTests(unittest.TestCase):
         self.assertIn("The old factory reopens.", brain.request[1])
         self.assertIn("A closed factory at night.", brain.request[1])
         self.assertIn("Show workers celebrating.", brain.request[1])
+        self.assertIn("every language and writing system", brain.request[1])
+        self.assertIn("invented or gibberish glyphs", brain.request[1])
+        self.assertIn("render no other text", brain.request[1])
 
     def test_rejects_unchanged_prompt(self):
         brain = _RewriteBrain(json.dumps({"scenes": [{"n": 4, "image": "same prompt"}]}))

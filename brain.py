@@ -101,12 +101,15 @@ STYLE_PRESETS = {
 }
 
 CLOTHING_LOCK = " Garment cut, fabric, colors, footwear and accessories remain unchanged throughout the shot."
-SILENT_TAIL = (" Silent footage for separately added narration. No dialogue, no speaking, no music, no on-screen text, "
-               "subtitles, captions, shot labels, logos or watermarks.")
+SILENT_TAIL = " Silent footage for separately added narration. No dialogue, no speaking, no music."
 VISIBLE_TEXT_POLICY = (
-    " No visible text by default: omit letters, numbers, signs, labels, UI, logos, subtitles and captions. "
-    "Only if the narration cannot be illustrated clearly without a written element, show a short English phrase "
-    "directly stated or accurately translated from it, spelled exactly; never invent unrelated lettering."
+    " IMPORTANT TEXT-RENDERING RULE: Do not render visible writing or text-like marks anywhere in the image or video. "
+    "This includes every language and writing system, non-English characters, invented or gibberish glyphs, pseudo-writing, "
+    "letters, numbers, symbols arranged like text, signs, labels, packaging, logos, watermarks, interfaces, subtitles, "
+    "captions, and speech bubbles. Keep screens, signs, pages, and packaging blank or out of frame. "
+    "Only when the story cannot be communicated visually without writing, include one short English phrase stated in "
+    "or faithfully translated from the narration, spelled exactly; render no other text. Never render non-English text "
+    "or invent, approximate, or decorate lettering."
 )
 
 ANALYSIS_SYSTEM = """You are the visual director of a YouTube documentary/story channel that makes videos with an
@@ -114,7 +117,9 @@ AI image + image-to-video generator. You study a narration script and build the 
 scene consistent. Be historically and factually accurate about era, place, clothing, architecture, vehicles,
 weapons and technology. Describe looks concretely (age, build, face, hair, exact clothing and colours).
 Write descriptions in POSITIVE terms (describe what IS there; image models draw what you mention, even after "no").
-Never ask for readable text, signs, newspapers with words, logos or captions in images."""
+Never ask for any visible writing, text-like marks, glyphs in any language, signs, logos or captions in images.
+All visual prompts must follow this exact rule: no text or pseudo-text in any writing system; only if essential to the story,
+one short English phrase stated in or faithfully translated from the narration may appear, with no other writing."""
 
 ANALYSIS_TASK = """Study this narration script and return ONLY JSON with this exact shape:
 {{
@@ -134,7 +139,10 @@ ANALYSIS_TASK = """Study this narration script and return ONLY JSON with this ex
 }}
 Rules: 4-15 tokens covering every recurring person, group, place and vehicle. Exactly 5 thumbnails.
 Accuracy beats drama: if the script states something false, keep visuals neutral and note it in "safety".
-All generated images must be text-free by default. Never ask an image model to render written words; any optional thumbnail wording is separate metadata for later editing and must be clear English relevant to the script.
+All generated images must contain no visible writing, text-like marks, or glyphs in any writing system. Keep screens,
+signs, pages, and packaging blank or out of frame. Only if the story cannot be communicated visually without writing,
+one short English phrase stated in or faithfully translated from the narration may appear; never use other languages or invented/gibberish lettering.
+Optional thumbnail wording is separate metadata for later editing and must be clear English relevant to the script.
 
 SCRIPT:
 <<<
@@ -148,7 +156,7 @@ Rules:
 - Use the <KEY> tokens from the bible for every recurring person, group, place or vehicle (write <KEY> exactly; the app
   inserts the locked description). Do not re-describe tokenised things.
 - Vary shot types across scenes (aerial, wide, medium, close-up, over-the-shoulder, low angle, insert detail).
-- Use text-free visuals by default: no writing, lettering, numbers, signs, logos, captions, subtitles or UI. If the narration cannot be illustrated clearly without written text, use only a short English phrase directly stated or accurately translated from it; never invent unrelated lettering or use gibberish.
+- No visible writing or text-like marks in any language or writing system: no foreign-language glyphs, invented/gibberish lettering, pseudo-text, letters, numbers, signs, labels, logos, captions, subtitles or UI. Keep pages, screens, signs and packaging blank or out of frame. Only if the narration cannot be illustrated visually without writing, use one short English phrase stated in or faithfully translated from the narration; render no other text.
 - Violence and death are shown non-graphically (smoke, reactions, aftermath from a distance, covered stretchers).
 - "image": 1-3 sentences, self-contained, no style words (style is added automatically).
 - "ctx": a 3-12 word location/setting label for the video prompt, may include <KEY> tokens.
@@ -420,8 +428,7 @@ class Brain:
             f"Rewrite the image-generation prompt for scene {scene['n']} of "
             f"{analysis.get('title', 'this video')}.\n"
             f"Visual style: {analysis.get('visual_style', '')}\n"
-            "Text policy: no visible text, labels, numbers, logos or UI by default. Only a short English phrase "
-            "directly stated or accurately translated from the narration may appear when essential; never invent unrelated lettering.\n"
+            f"Text policy:{VISIBLE_TEXT_POLICY}\n"
             f"Era / setting: {analysis.get('era_setting', '')}\n"
             f"Locked characters and locations:\n{tokens}\n"
             f"Scene narration: {scene.get('text', '')}\n"
@@ -531,7 +538,7 @@ _CAMS = ["SLOW PUSH-IN", "WIDE ESTABLISHING SHOT", "TRACKING SHOT", "CLOSE-UP", 
 
 def offline_scene(s: dict) -> dict:
     t = re.sub(r"\s+", " ", s["text"]).strip()
-    return {"image": f"A cinematic, text-free scene that visually depicts: {t[:300]}{VISIBLE_TEXT_POLICY}",
+    return {"image": f"A cinematic, text-free scene that visually depicts: {t[:300]}",
             "ctx": "Scene.", "shots": [{"camera": _CAMS[s["n"] % len(_CAMS)],
                                          "action": "Subtle natural movement in the scene as the camera moves."}]}
 

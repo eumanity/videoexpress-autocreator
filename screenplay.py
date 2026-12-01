@@ -5,15 +5,17 @@ from __future__ import annotations
 import math
 import re
 
-from .brain import CLOTHING_LOCK, STYLE_PRESETS, _extract_json
+from .brain import CLOTHING_LOCK, STYLE_PRESETS, VISIBLE_TEXT_POLICY, _extract_json
 
 STORY_TYPES = {"narrated": "Narrated documentary", "dialogue": "Dialogue movie", "both": "Narrator + dialogue"}
 
 SCREENPLAY_SYSTEM = """You are a screenwriter AND visual director for short AI-generated films. Characters really talk on
 screen (lip-synced), so dialogue must be natural, short and speakable. Keep everything visually concrete and consistent.
 Describe looks in POSITIVE terms with exact clothing and colours (image models draw what you mention). Keep images
-text-free: no writing, letters, numbers, signs, logos, captions or UI. If narration cannot be illustrated without
-written text, use only a short English phrase directly stated or accurately translated from it; never invent unrelated lettering or gibberish.
+and video free of visible writing or text-like marks in every language and writing system, including foreign glyphs,
+invented/gibberish lettering, pseudo-text, signs, logos, captions and UI. Keep pages, signs and screens blank or out
+of frame. Only if the story cannot be communicated visually without writing, use one short English phrase stated in
+or faithfully translated from the narration; render no other text.
 Violence and romance stay tasteful and non-graphic."""
 
 SCREENPLAY_TASK = """Turn this {kind} into a {minutes}-minute {mode}.
@@ -60,7 +62,9 @@ Rules:
 - "speaker": a character KEY, "NARRATOR" (off-screen voice over a silent shot), or "" for a silent shot.
 - "delivery": how the line is spoken (emotion, volume, pace).
 - "seconds": only for silent shots (3-8).
-No visible writing, letters, numbers, logos, signs, captions, subtitles, or UI in images or video. Only when essential to the narration, show a short English phrase directly stated or accurately translated from the script; never invent unrelated lettering or produce gibberish.
+No visible writing or text-like marks in any language or writing system, including foreign glyphs, invented/gibberish
+lettering and pseudo-text; keep signs, pages, packaging and screens blank or out of frame. Only if essential to the
+story, show one short English phrase stated in or faithfully translated from the script. Never use another language or render any other text.
 Return ONLY JSON: {"shots": [{"b": beat, "continue": false, "image": "...", "camera": "...", "action": "...",
  "speaker": "KEY", "line": "...", "delivery": "...", "seconds": 4}]}"""
 
@@ -221,16 +225,15 @@ def shot_video_prompt(sc: dict, a: dict, preset: str, expand, voice_mode: str) -
     cam = shot.get("camera", "MEDIUM SHOT")
     act = expand(shot.get("action", ""), toks)
     sp = sc.get("speaker", "")
-    no_text = (" No visible writing, text, letters, numbers, subtitles, captions, speech bubbles, logos or watermarks. "
-               "Only show a short English phrase directly stated or accurately translated from the narration if essential.")
     if sp and sp != "NARRATOR":
         name = tok.get(sp, {}).get("name", sp)
         delivery = sc.get("delivery") or "naturally"
         if voice_mode == "ai":
             hint = tok.get(sp, {}).get("voice_hint", "")
             return (f"{cam}: {act} {name} says{(' in a ' + hint) if hint else ''}, {delivery}: \"{sc['line']}\" "
-                    f"Only {name} speaks; clear dialogue audio with natural room tone, no music.{CLOTHING_LOCK}{no_text}")
+                    f"Only {name} speaks; clear dialogue audio with natural room tone, no music."
+                    f"{CLOTHING_LOCK}{VISIBLE_TEXT_POLICY}")
         return (f"{cam}: {act} {name} speaks {delivery}, with natural lip movement, facial expressions and small "
-                f"gestures; other people listen and react.{CLOTHING_LOCK} {motion}{no_text}")
+                f"gestures; other people listen and react.{CLOTHING_LOCK} {motion}{VISIBLE_TEXT_POLICY}")
     return (f"{cam}: {act}{CLOTHING_LOCK} {motion} Silent footage for separately added narration. "
-            f"No dialogue, no speaking, no music.{no_text}")
+            f"No dialogue, no speaking, no music.{VISIBLE_TEXT_POLICY}")
