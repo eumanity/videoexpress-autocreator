@@ -70,7 +70,8 @@ def main():
     if not key_ok:
         print(f"  ! No key found for {s['provider']}. Add it to the keys file (or in Settings).")
     from .server import app
-    threading.Thread(target=lambda: (time.sleep(1.2), _app_window(url)), daemon=True).start()
+    if os.environ.get("SCRIPTPILOT_HEADLESS") != "1":
+        threading.Thread(target=lambda: (time.sleep(1.2), _app_window(url)), daemon=True).start()
     print(f"Running at {url}  (keep this window open; close it to quit)")
     app.run(host="127.0.0.1", port=PORT, debug=False, use_reloader=False, threaded=True)
 

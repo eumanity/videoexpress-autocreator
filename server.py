@@ -11,6 +11,7 @@ from .brain import STYLE_PRESETS, build_image_prompt, build_video_prompt
 from .project import Project, list_projects, load_settings, open_project, save_settings
 
 STATIC = Path(__file__).parent / "static"
+STUDIO_STATIC = Path(__file__).parent / "Static"
 app = Flask(__name__, static_folder=None)
 MASK = "••••"
 
@@ -30,9 +31,60 @@ def index():
     return send_from_directory(STATIC, "index.html")
 
 
+@app.get("/studio")
+def film_studio():
+    return send_from_directory(STUDIO_STATIC, "studio.html")
+
+
 @app.get("/static/<path:f>")
 def static_files(f):
     return send_from_directory(STATIC, f)
+
+
+# ------------------------------------------------------------ short-film studio
+@app.get("/api/studio/projects")
+def studio_projects():
+    from . import filmstudio as FS
+    return jsonify(FS.list_projects())
+
+
+@app.post("/api/studio/projects")
+def studio_new_project():
+    from . import filmstudio as FS
+    data = request.json or {}
+    return jsonify(FS.create_project(data.get("title", ""), data.get("premise", "")))
+
+
+@app.get("/api/studio/project/<slug>")
+def studio_get_project(slug):
+    from . import filmstudio as FS
+    return jsonify(FS.get_project(slug))
+
+
+@app.put("/api/studio/project/<slug>")
+def studio_update_project(slug):
+    from . import filmstudio as FS
+    return jsonify(FS.update_project(slug, request.json or {}))
+
+
+@app.post("/api/studio/project/<slug>/generate")
+def studio_generate_project(slug):
+    from . import filmstudio as FS
+    data = request.json or {}
+    return jsonify(FS.generate_project(slug, data.get("notes", "")))
+
+
+@app.post("/api/studio/project/<slug>/render")
+def studio_render_project(slug):
+    from . import filmstudio as FS
+    return jsonify(FS.render_mp4(slug))
+
+
+@app.get("/api/studio/project/<slug>/download")
+def studio_download_project(slug):
+    from . import filmstudio as FS
+    path = FS.render_path(slug)
+    return send_from_directory(path.parent, path.name, as_attachment=True, download_name=f"{slug}.mp4")
 
 
 # ---------------------------------------------------------------- settings
