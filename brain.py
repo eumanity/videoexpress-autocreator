@@ -89,6 +89,15 @@ STYLE_PRESETS = {
                   "composition without speech bubbles or lettering. No text, no logos, no watermarks."),
         "motion": " Dynamic but readable comic-book animation with inked pose changes, subtle parallax, and restrained speed lines; no lettering.",
     },
+    "mascot_reel_texture": {
+        "label": "Mascot Reel Texture",
+        "image_type": "3d",
+        "style": ("Expressive 3D mascot short-form video aesthetic with a distinctive, friendly lead character, a clean "
+                  "silhouette, readable face and gestures, tactile crafted surface textures, rich soft materials, "
+                  "vibrant controlled colors, polished cinematic lighting, and uncluttered compositions. Keep the "
+                  "mascot's design, proportions, colors, and materials consistent across scenes. No text, logos, or watermarks."),
+        "motion": " Lively but smooth mascot gestures and facial expressions, quick readable action, gentle camera moves, and consistent character shape and texture.",
+    },
 }
 
 CLOTHING_LOCK = " Garment cut, fabric, colors, footwear and accessories remain unchanged throughout the shot."
