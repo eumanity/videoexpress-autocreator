@@ -58,6 +58,41 @@ def chunk_for_tts(text: str, limit: int = 2400, soft: int = 2200) -> list[str]:
     return parts
 
 
+def source_audio_parts(text: str, duration: float, limit: int = 2400, soft: int = 2200) -> list[dict]:
+    """Split an uploaded narration transcript and distribute its measured duration across parts."""
+    if duration <= 0:
+        raise ValueError("Uploaded narration duration must be positive.")
+    limit = max(1, int(limit))
+    soft = max(1, min(int(soft), limit))
+    texts, current = [], ""
+    for word in re.sub(r"\s+", " ", text).split():
+        while len(word) > soft:
+            if current:
+                texts.append(current)
+            if not texts:
+                raise ValueError("Uploaded narration has no transcription text.")
+                current = ""
+            texts.append(word[:soft])
+            word = word[soft:]
+        if current and len(current) + 1 + len(word) > soft:
+            texts.append(current)
+            current = ""
+        current = (current + " " + word).strip()
+    if current:
+        texts.append(current)
+    if any(len(part) > limit for part in texts):
+        raise ValueError(f"An audio transcript section is longer than {limit} characters.")
+    weights = [max(1, len(re.findall(r"\b\w[\w'’-]*\b", part))) for part in texts]
+    total_weight = sum(weights)
+    elapsed = 0.0
+    result = []
+    for i, (part, weight) in enumerate(zip(texts, weights), 1):
+        length = duration - elapsed if i == len(texts) else duration * weight / total_weight
+        result.append({"k": i, "text": part, "duration": round(length, 3), "pauses": [], "source_audio": True})
+        elapsed += length
+    return result
+
+
 def estimate_seconds(text: str, wpm: float = 175) -> float:
     return len(re.findall(r"\b\w[\w'’-]*\b", text)) / wpm * 60
 

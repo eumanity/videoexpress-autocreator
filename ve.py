@@ -262,11 +262,20 @@ class VideoExpress:
         return await self.page.evaluate("u => __pauses(u)", url)
 
     # ======================================================== create dialog
+    async def _set_aspect(self):
+        aspect = "Vertical" if self.s.get("aspect") == "vertical" else "Landscape"
+        selected = await self.page.evaluate("""a => { const d=__ve.dlg(); if(!d) return false;
+            const b=[...d.querySelectorAll('button')].find(x=>x.innerText.trim().startsWith(a));
+            if(!b) return false; if(!b.classList.contains('active')) b.click(); return true; }""", aspect)
+        if not selected:
+            raise VEError(f"VideoExpress could not select the {aspect.lower()} video format.")
+
     async def dialog(self):
         if await self.page.evaluate("""(() => {
             const d=window.__ve&&__ve.dlg(), m=d&&d.closest('.bbm-modal');
             return !!(m&&m.classList.contains('bbm-modal--open')&&m.offsetParent);
         })()"""):
+            await self._set_aspect()
             return
         await self.rail("Create with AI")
         button = self.page.locator(".button-generate-from-prompt:visible")
@@ -275,10 +284,8 @@ class VideoExpress:
         await button.last.click(timeout=10000)
         await self.page.wait_for_selector("#opt_prompt", state="visible", timeout=20000)
         await asyncio.sleep(0.8)
-        aspect = "Vertical" if self.s.get("aspect") == "vertical" else "Landscape"
-        await self.page.evaluate("""a => { const d=__ve.dlg(); const b=[...d.querySelectorAll('button')].find(x=>x.innerText.trim().startsWith(a));
-            if(b && !b.classList.contains('active')) b.click(); }""", aspect)
         await self.page.evaluate(HELPERS_JS)
+        await self._set_aspect()
         await asyncio.sleep(1)
 
     async def diagnose(self, voice: str, image_type: str) -> list[tuple[bool, str]]:

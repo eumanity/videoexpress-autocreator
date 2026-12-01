@@ -74,16 +74,19 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 10px}.muted{col
     <div><label>Topic / story idea (the AI writes the script or screenplay from this)</label><input id="nTopic" placeholder="e.g. The Battle of Blair Mountain, 1921  ·  A nurse in Lagos finds her missing father's letter" oninput="est()"></div>
     <div class="row"><div class="grow"><label>Length (minutes, up to 18)</label><input id="nMin" type="number" min="0.5" max="18" step="0.5" value="5" oninput="est()"></div>
       <div class="grow"><label>Look</label><select id="nPreset"></select></div></div>
+    <div><label>Video format</label><select id="nAspect"><option value="landscape">16:9 Landscape (YouTube)</option><option value="vertical">9:16 Vertical (Shorts / Reels / TikTok)</option></select></div>
     <div><label>Video name (also the file name) - optional</label><input id="nName" placeholder="defaults to the topic"></div>
     <div><label>Extra notes for the AI - optional</label><input id="nNotes" placeholder="e.g. focus on the miners' side, end with a lesson, Nigerian setting"></div>
   </div>
+  <div style="margin-top:10px"><label for="nAudio">Use your own narration audio (optional)</label><input id="nAudio" type="file" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*">
+    <small class="muted">The audio is sent to Groq to transcribe (Groq API key required). The original recording stays on this PC and is used as the finished video's narration. When selected, its transcript replaces pasted script.</small></div>
   <details style="margin-top:10px" id="nRefBox"><summary style="cursor:pointer"><b>📚 Copy the formula of videos you like</b> <span class="muted">- paste their transcripts; the AI studies the hook, structure, pacing and CTAs and writes yours the same way (in its own words)</span></summary>
     <textarea id="nRef" rows="7" placeholder="Paste one or more YouTube transcripts here (timestamps are fine - they are removed)"></textarea></details>
   <details style="margin-top:8px" id="nScriptBox"><summary style="cursor:pointer"><b>✍ I already have my own script</b> <span class="muted">- paste it to use it word for word (leave empty and the AI writes it)</span></summary>
     <label id="nLabel">Narration script</label><textarea id="nScript" rows="10" oninput="est()"></textarea></details>
   <div class="row muted" id="nEst" style="margin-top:8px"></div>
   <div class="row" style="margin-top:14px;justify-content:flex-end"><label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="nStart" checked style="width:auto"> Start making it right away (Run everything)</label>
-    <button onclick="hide('mNew')">Cancel</button><button class="pri" onclick="createProject()">Create video</button></div>
+    <button onclick="hide('mNew')">Cancel</button><button id="nCreate" class="pri" onclick="createProject()">Create video</button></div>
 </div></div>
 
 <!-- settings -->
@@ -151,7 +154,7 @@ let S={}, presets={}, ptypes={}, cur=null, P=null, tab='scenes', st={}, sceneFil
 const STAGES=['new','analysed','narrated','planned','prompted','rendered','exported','mixed'];
 const STEPS=[['analyse','1 · Study script','analysed'],['narrate','2 · Narration','narrated'],['plan','3 · Scene timing','planned'],
   ['prompts','4 · Write prompts','prompted'],['render','5 · Render clips','rendered'],['assemble','6 · Edit & export','exported'],['sound','7 · Music & SFX','mixed']];
-async function api(u,body){const r=await fetch(u,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+async function api(u,body){const form=body instanceof FormData; const r=await fetch(u,body===undefined?{}:{method:'POST',...(form?{body}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)})});
   const j=await r.json().catch(()=>({})); if(!r.ok){alert(j.error||('Error '+r.status)); throw new Error(j.error)} return j}
 function show(id){$('#'+id).classList.add('on')} function hide(id){$('#'+id).classList.remove('on')}
 
@@ -164,8 +167,9 @@ function renderEmpty(){$('#main').innerHTML=`<div class="empty"><div><h1>Paste a
   <button class="pri" onclick="showNew()">＋ New video</button> <button onclick="openSettings()">⚙ Settings</button>
   <div class="log" id="logBox" style="margin-top:20px;text-align:left;height:220px">${esc((st.log||[]).join('\n'))}</div></div></div>`}
 
-function showNew(){$('#nPreset').value=S.preset; setType('narrated'); show('mNew')}
+function showNew(){$('#nPreset').value=S.preset; $('#nAspect').value='landscape'; setType('narrated'); show('mNew')}
 function setType(t){$('#nType').value=t; document.querySelectorAll('.tbtn').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  if(t!=='narrated') $('#nAudio').value=''; $('#nAudio').disabled=t!=='narrated';
   $('#nLabel').textContent=t==='narrated'?'Narration script (exactly what the narrator says; headings like "## PART 1" are skipped)':'Script or screenplay (dialogue lines are kept word for word)'; est()}
 function est(){const ty=$('#nType').value, own=$('#nScript').value.trim(), m=+$('#nMin').value||5;
   const w=(own.match(/\b\w[\w'’-]*\b/g)||[]).length;
@@ -173,16 +177,21 @@ function est(){const ty=$('#nType').value, own=$('#nScript').value.trim(), m=+$(
     $('#nEst').innerHTML=(own?`${w} words of your script · `:'AI writes ≈ '+Math.round(m*(S.wpm||165))+' words · ')+`≈ ${(sec/60).toFixed(1)} min · ≈ ${sc} scenes (${sc} images + ${sc} clips)${sec>1080?' · <b style="color:var(--warn)">over the 18-minute maximum</b>':sec>600?' · exports in parts and joins automatically':''}`; return}
   const n=Math.round(m*60/6.5); $('#nEst').innerHTML=`🎬 Movie mode: the AI writes the screenplay, every character gets their own voice and talks on screen (lip-synced). ≈ ${n} shots · new keyframes only when the scene changes, the rest continue from the last frame.`}
 async function createProject(){const body={name:$('#nName').value,preset:$('#nPreset').value,script:$('#nScript').value,story_type:$('#nType').value,
-  minutes:+$('#nMin').value||5, topic:$('#nTopic').value, reference:$('#nRef').value, notes:$('#nNotes').value, start:$('#nStart').checked};
-  const p=await api('/api/projects',body);
-  hide('mNew'); ['#nScript','#nName','#nTopic','#nRef','#nNotes'].forEach(k=>$(k).value=''); tab='log'; await loadList(); select(p.slug)}
+  aspect:$('#nAspect').value, minutes:+$('#nMin').value||5, topic:$('#nTopic').value, reference:$('#nRef').value,
+  notes:$('#nNotes').value, start:$('#nStart').checked};
+  const file=$('#nAudio').files[0], button=$('#nCreate'); let payload=body;
+  if(file){const form=new FormData(); for(const [k,v] of Object.entries(body)) form.append(k,typeof v==='boolean'?(v?'1':'0'):String(v)); form.append('audio',file); payload=form;
+    $('#nEst').textContent='Uploading audio and transcribing it with Groq. This may take a little while…'; button.disabled=true}
+  try{const p=await api('/api/projects',payload);
+    hide('mNew'); ['#nScript','#nName','#nTopic','#nRef','#nNotes','#nAudio'].forEach(k=>$(k).value=''); tab='log'; await loadList(); select(p.slug)}
+  finally{button.disabled=false}}
 async function select(slug){cur=slug; await loadList(); await refresh()}
 async function refresh(){if(!cur) return; P=await api('/api/project/'+cur); render()}
 function stageIdx(s){return STAGES.indexOf(s)}
 
 function render(){const si=stageIdx(P.stage), busy=st.busy, a=P.analysis||{}, sc=P.scenes||[];
   const done=sc.filter(s=>s.status==='done').length;
-  let h=`<div class="row"><div class="grow"><h1>${esc(P.name)}</h1><div class="muted">${{narrated:'Narrated',dialogue:'Dialogue movie',both:'Narrator + dialogue'}[P.story_type||'narrated']} · ${presets[P.preset]||P.preset} · ${P.narration_s?`${(P.narration_s/60).toFixed(2)} min narration`:`≈ ${((P.estimate_s||0)/60).toFixed(1)} min (estimate)`}${sc.length?` · ${sc.length} scenes`:''}</div></div>
+  let h=`<div class="row"><div class="grow"><h1>${esc(P.name)}</h1><div class="muted">${{narrated:'Narrated',dialogue:'Dialogue movie',both:'Narrator + dialogue'}[P.story_type||'narrated']} · ${P.aspect==='vertical'?'9:16 vertical':'16:9 landscape'} · ${presets[P.preset]||P.preset} · ${P.narration_s?`${(P.narration_s/60).toFixed(2)} min narration`:`≈ ${((P.estimate_s||0)/60).toFixed(1)} min (estimate)`}${sc.length?` · ${sc.length} scenes`:''}</div></div>
    <button class="pri" ${busy?'disabled':''} onclick="run('all')">▶ Run everything</button><button class="danger" ${busy?'':'disabled'} onclick="api('/api/stop',{})">■ Stop</button></div>`;
   if(st.waiting) h+=`<div class="banner"><div class="grow">⏸ ${esc(st.waiting)}</div><button class="pri" onclick="api('/api/continue',{})">Continue</button></div>`;
   if(busy) h+=`<div class="card"><div class="row"><b class="grow">Working: ${esc(st.job)}</b><span class="muted">${st.progress.total?`${st.progress.label}: ${st.progress.done}/${st.progress.total}`:''}</span></div>${st.progress.total?`<div class="bar" style="margin-top:8px"><i style="width:${100*st.progress.done/st.progress.total}%"></i></div>`:''}</div>`;
@@ -276,6 +285,7 @@ function scriptTab(){const f=P.formula, locked=stageIdx(P.stage)>=stageIdx('narr
   return `<div class="card"><div class="row"><b class="grow">Script ${P.script_ai?'<span class="badge done">written by AI</span>':''}</b>
     ${P.topic&&!locked?`<button ${st.busy?'disabled':''} onclick="if(confirm('Write a new script for: ${esc(P.topic).replace(/'/g,'')}?')) run('script')">✨ ${P.script?'Rewrite':'Write'} with AI</button>`:''}
     ${!locked?'<button class="pri" onclick="saveScript()">Save script</button>':''}</div>
+    ${P.source_audio_name?`<p class="muted">Uploaded narration: ${esc(P.source_audio_name)} · used as the finished video's voice track.</p>`:''}
     ${P.topic?`<p class="muted">Topic: ${esc(P.topic)}${P.notes?' · Notes: '+esc(P.notes):''}</p>`:''}
     ${(!P.script&&(P.story_type||'narrated')!=='narrated'&&P.scenes?.length)?`<p class="muted">Screenplay written by the AI (edit lines in the Scenes tab):</p><textarea rows="14" readonly>${esc(P.scenes.map(s=>'#'+s.n+'  '+s.text).join('\n'))}</textarea>`:`<textarea id="scriptBox" rows="14" ${locked?'readonly':''}>${esc(P.script||'')}</textarea>`}
     ${locked?'<p class="muted">The narration was made from this script, so it is locked.</p>':''}

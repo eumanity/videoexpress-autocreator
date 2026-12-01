@@ -3,15 +3,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, after_this_request, jsonify, request, send_from_directory
+from werkzeug.exceptions import HTTPException
+from werkzeug.utils import secure_filename
 
 from . import pipeline as PL
 from . import planner as P
 from .brain import STYLE_PRESETS, build_image_prompt, build_video_prompt
-from .project import MAX_VIDEO_MINUTES, Project, list_projects, load_settings, open_project, save_settings
+from .project import (HOME, MAX_VIDEO_MINUTES, MAX_VIDEO_SECONDS, Project, list_projects, load_settings,
+                      open_project, save_settings)
 
 STATIC = Path(__file__).parent / "static"
 app = Flask(__name__, static_folder=None)
+app.config["MAX_CONTENT_LENGTH"] = 300 * 1024 * 1024
 MASK = "••••"
 
 
@@ -21,7 +25,7 @@ def _proj(slug: str) -> Project:
 
 @app.errorhandler(Exception)
 def _err(e):
-    code = 404 if isinstance(e, FileNotFoundError) else 400
+    code = e.code if isinstance(e, HTTPException) else 404 if isinstance(e, FileNotFoundError) else 400
     return jsonify({"error": str(e)}), code
 
 
@@ -92,25 +96,82 @@ def projects():
     return jsonify(list_projects())
 
 
+def _transcribe_upload(audio, settings: dict):
+    if not settings.get("groq_key", "").strip():
+        raise ValueError("Audio transcription requires a Groq API key. Add it in Settings and try again.")
+    from .sound import AUDIO_EXT, duration, prepare_transcription_audio
+    from .transcription import transcribe_groq
+    import uuid
+
+    original_name = secure_filename(audio.filename or "")
+    extension = Path(original_name).suffix.lower()
+    if not original_name or extension not in AUDIO_EXT:
+        raise ValueError("Upload an audio file in MP3, WAV, M4A, OGG, FLAC, or AAC format.")
+    upload_dir = HOME / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    original = upload_dir / f"narration-{uuid.uuid4().hex}{extension}"
+    compressed = None
+    try:
+        audio.save(original)
+        length = duration(original)
+        if length <= 0:
+            raise ValueError("Could not read the uploaded audio. Check that the file is a valid audio recording.")
+        if length > MAX_VIDEO_SECONDS:
+            raise ValueError(f"Uploaded audio is {length / 60:.1f} minutes; the maximum video length is "
+                             f"{MAX_VIDEO_MINUTES} minutes.")
+        compressed = prepare_transcription_audio(original)
+        transcript = transcribe_groq(compressed, settings["groq_key"])
+        return original, original_name, length, transcript
+    except Exception:
+        if original.exists():
+            original.unlink()
+        raise
+    finally:
+        if compressed and compressed.exists():
+            compressed.unlink()
+
+
 @app.post("/api/projects")
 def new_project():
-    d = request.json or {}
+    d = request.form if request.mimetype == "multipart/form-data" else (request.json or {})
+    audio = request.files.get("audio")
+    audio_tmp = None
+    settings = load_settings()
+    audio_name, audio_duration = "", 0.0
     script = (d.get("script") or "").strip()
     story_type = d.get("story_type") or "narrated"
     topic = (d.get("topic") or "").strip()
-    if len(script) < 40 and len(topic) < 8 and not (story_type != "narrated" and len(script) >= 15):
+    if audio and audio.filename:
+        if story_type != "narrated":
+            raise ValueError("Uploaded narration audio is supported for narrated videos.")
+        audio_tmp, audio_name, audio_duration, script = _transcribe_upload(audio, settings)
+        @after_this_request
+        def cleanup_staged_audio(response):
+            if audio_tmp and audio_tmp.exists():
+                audio_tmp.unlink()
+            return response
+    if not audio_tmp and len(script) < 40 and len(topic) < 8 and not (story_type != "narrated" and len(script) >= 15):
         raise ValueError("Type a topic for the AI to write about, or paste your own script.")
-    name = (d.get("name") or "").strip() or (topic or script.split("\n")[0])[:60]
-    p = Project.create(name, script, d.get("preset") or load_settings()["preset"])
+    fallback_name = Path(audio_name).stem if audio_name else script.split("\n")[0]
+    name = (d.get("name") or "").strip() or (topic or fallback_name)[:60]
+    aspect = d.get("aspect") if d.get("aspect") in ("landscape", "vertical") else "landscape"
+    p = Project.create(name, script, d.get("preset") or settings["preset"], aspect)
     p.state["story_type"] = story_type if story_type in ("narrated", "dialogue", "both") else "narrated"
     p.state["topic"] = topic
     p.state["reference"] = (d.get("reference") or "").strip()
     p.state["notes"] = (d.get("notes") or "").strip()
     p.state["minutes"] = max(0.5, min(float(MAX_VIDEO_MINUTES), float(d.get("minutes") or 3)))
-    p.state["estimate_s"] = (round(P.estimate_seconds(P.clean_script(script), load_settings()["wpm"]))
+    p.state["estimate_s"] = (round(P.estimate_seconds(P.clean_script(script), settings["wpm"]))
                              if p.state["story_type"] == "narrated" and script else int(p.state["minutes"] * 60))
+    if audio_tmp:
+        source_audio = p.dir / f"source-narration{audio_tmp.suffix}"
+        audio_tmp.replace(source_audio)
+        p.state["source_audio_path"] = str(source_audio)
+        p.state["source_audio_name"] = audio_name
+        p.state["source_audio_duration"] = round(audio_duration, 3)
+        p.state["estimate_s"] = round(audio_duration)
     p.save()
-    if d.get("start"):
+    if str(d.get("start", "")).strip().lower() in ("1", "true", "yes", "on"):
         PL.RUN.start("all", p, lambda: PL.step_all(p))
     return jsonify(p.summary())
 

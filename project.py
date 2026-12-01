@@ -183,7 +183,7 @@ class Project:
         self.load()
 
     @classmethod
-    def create(cls, name: str, script: str, preset: str) -> "Project":
+    def create(cls, name: str, script: str, preset: str, aspect: str = "landscape") -> "Project":
         slug, i = slugify(name), 2
         base = slug
         while (PROJECTS / slug).exists():
@@ -191,7 +191,8 @@ class Project:
             i += 1
         (PROJECTS / slug).mkdir(parents=True)
         p = cls(slug)
-        p.state = {"name": name, "script": script, "preset": preset, "created": time.time(),
+        p.state = {"name": name, "script": script, "preset": preset,
+                   "aspect": aspect if aspect in ("landscape", "vertical") else "landscape", "created": time.time(),
                    "stage": "new", "analysis": None, "parts": [], "scenes": [], "export": None, "log": []}
         p.save()
         _cache[slug] = p

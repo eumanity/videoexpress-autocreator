@@ -35,6 +35,39 @@ def duration(path: str | Path) -> float:
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
 
 
+def prepare_transcription_audio(source: Path) -> Path:
+    """Make a compact mono speech copy for the transcription API."""
+    out = source.with_name(source.stem + "-transcription.mp3")
+    result = _run(["-y", "-i", str(source), "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", str(out)])
+    if result.returncode or not out.is_file() or out.stat().st_size == 0:
+        raise RuntimeError("Could not prepare the uploaded audio for transcription: " + result.stderr[-500:])
+    return out
+
+
+def replace_audio(video: Path, audio: Path, out: Path, log=print) -> Path:
+    """Use the uploaded narration as the final soundtrack, preserving the rendered video."""
+    length = duration(audio)
+    if length <= 0:
+        raise RuntimeError("Could not read the uploaded narration's duration.")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.stem + ".audio-replaced" + out.suffix)
+    try:
+        result = _run(["-y", "-i", str(video), "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0",
+                       "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{length:.3f}",
+                       "-movflags", "+faststart", str(tmp)])
+        if result.returncode or not tmp.is_file():
+            raise RuntimeError("Could not place the uploaded narration on the finished video: " + result.stderr[-600:])
+        actual = duration(tmp)
+        if actual <= 0 or abs(actual - length) > 1.0:
+            raise RuntimeError(f"Video with uploaded narration is {actual:.1f}s; expected {length:.1f}s.")
+        tmp.replace(out)
+        log("Using the uploaded recording as the final narration.")
+        return out
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 def concatenate(videos: list[Path], out: Path, log=print) -> Path:
     """Join VideoExpress segments locally without re-encoding their video or audio."""
     if len(videos) < 2 or any(not path.is_file() for path in videos):

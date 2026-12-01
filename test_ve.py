@@ -95,10 +95,14 @@ class _DialogPage:
     def __init__(self):
         self.open = False
         self.button = _DialogButton(self)
+        self.aspect = None
 
     async def evaluate(self, script, arg=None):
         if "bbm-modal--open" in script:
             return self.open
+        if "querySelectorAll('button')" in script:
+            self.aspect = arg
+            return True
         return None
 
     def locator(self, selector):
@@ -145,6 +149,7 @@ class DialogTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(page.button.clicked)
         self.assertEqual(page.selector, ".button-generate-from-prompt:visible")
         self.assertEqual(page.waited_for, ("#opt_prompt", "visible"))
+        self.assertEqual(page.aspect, "Landscape")
 
 
 class ClipTests(unittest.IsolatedAsyncioTestCase):

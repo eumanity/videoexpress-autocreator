@@ -94,6 +94,11 @@ STYLE_PRESETS = {
 CLOTHING_LOCK = " Garment cut, fabric, colors, footwear and accessories remain unchanged throughout the shot."
 SILENT_TAIL = (" Silent footage for separately added narration. No dialogue, no speaking, no music, no on-screen text, "
                "subtitles, captions, shot labels, logos or watermarks.")
+VISIBLE_TEXT_POLICY = (
+    " No visible text by default: omit letters, numbers, signs, labels, UI, logos, subtitles and captions. "
+    "Only if the narration cannot be illustrated clearly without a written element, show a short English phrase "
+    "directly stated or accurately translated from it, spelled exactly; never invent unrelated lettering."
+)
 
 ANALYSIS_SYSTEM = """You are the visual director of a YouTube documentary/story channel that makes videos with an
 AI image + image-to-video generator. You study a narration script and build the VISUAL BIBLE that keeps every
@@ -116,10 +121,11 @@ ANALYSIS_TASK = """Study this narration script and return ONLY JSON with this ex
  "seo": {{"titles": ["4 high-CTR YouTube titles under 70 characters"],
           "description": "YouTube description, 150-250 words, hook first, bullet list of what viewers learn, end with a subscribe line",
           "tags": ["15-20 search tags"], "hashtags": ["#3-6 hashtags"]}},
- "thumbnails": [{{"concept": "name", "prompt": "full 16:9 thumbnail image prompt with empty space for text", "text": "2-4 word overlay"}}]
+ "thumbnails": [{{"concept": "name", "prompt": "full {frame} thumbnail image prompt with clean space for an optional overlay; render no letters", "text": "2-4 relevant English words for a separate optional overlay"}}]
 }}
 Rules: 4-15 tokens covering every recurring person, group, place and vehicle. Exactly 5 thumbnails.
 Accuracy beats drama: if the script states something false, keep visuals neutral and note it in "safety".
+All generated images must be text-free by default. Never ask an image model to render written words; any optional thumbnail wording is separate metadata for later editing and must be clear English relevant to the script.
 
 SCRIPT:
 <<<
@@ -129,11 +135,11 @@ SCRIPT:
 SCENES_SYSTEM = """You write image and motion prompts for an AI image-to-video generator, one scene at a time,
 for a narrated video. Each scene is a still keyframe that is then animated for N seconds.
 Rules:
-- The image must SHOW what the narration says at that moment (literal, concrete, era-accurate), framed 16:9.
+- The image must SHOW what the narration says at that moment (literal, concrete, era-accurate), framed {frame}.
 - Use the <KEY> tokens from the bible for every recurring person, group, place or vehicle (write <KEY> exactly; the app
   inserts the locked description). Do not re-describe tokenised things.
 - Vary shot types across scenes (aerial, wide, medium, close-up, over-the-shoulder, low angle, insert detail).
-- Positive phrasing only. No readable text, signs, documents with words, logos, captions or UI in images.
+- Use text-free visuals by default: no writing, lettering, numbers, signs, logos, captions, subtitles or UI. If the narration cannot be illustrated clearly without written text, use only a short English phrase directly stated or accurately translated from it; never invent unrelated lettering or use gibberish.
 - Violence and death are shown non-graphically (smoke, reactions, aftermath from a distance, covered stretchers).
 - "image": 1-3 sentences, self-contained, no style words (style is added automatically).
 - "ctx": a 3-12 word location/setting label for the video prompt, may include <KEY> tokens.
@@ -347,28 +353,32 @@ class Brain:
         return f"Connected to {self.provider} ({self.s.get(model, '')}) - it answered correctly."
 
     # ------------------------------------------------------------------ analysis
-    def analysis_prompt(self, script: str, preset: str) -> tuple[str, str]:
+    def analysis_prompt(self, script: str, preset: str, aspect: str = "landscape") -> tuple[str, str]:
         style = STYLE_PRESETS.get(preset, STYLE_PRESETS["photoreal"])["style"]
-        return ANALYSIS_SYSTEM, ANALYSIS_TASK.format(style=style, script=script)
+        frame = "9:16 vertical" if aspect == "vertical" else "16:9 landscape"
+        return ANALYSIS_SYSTEM, ANALYSIS_TASK.format(style=style, script=script, frame=frame)
 
-    def analyse(self, script: str, preset: str) -> dict:
+    def analyse(self, script: str, preset: str, aspect: str = "landscape") -> dict:
         if self.provider == "offline":
             return offline_analysis(script, preset)
-        sys_, task = self.analysis_prompt(script, preset)
+        sys_, task = self.analysis_prompt(script, preset, aspect)
         return normalise_analysis(_extract_json(self.ask(sys_, task, 8000, log=self.log)), preset)
 
     # -------------------------------------------------------------------- scenes
-    def scenes_prompt(self, analysis: dict, scenes: list[dict]) -> tuple[str, str]:
+    def scenes_prompt(self, analysis: dict, scenes: list[dict], aspect: str = "landscape") -> tuple[str, str]:
         toks = "\n".join(f"<{t['key']}> = {t['name']}: {t['look']}" for t in analysis.get("tokens", []))
         lines = []
         for s in scenes:
             beat = f" [{s['beat']}]" if s.get("beat") else ""
             lines.append(f"{s['n']}. ({s['len']}s){beat} {s['text']}")
-        return SCENES_SYSTEM, SCENES_TASK.format(
+        frame = "9:16 vertical" if aspect == "vertical" else "16:9 landscape"
+        system = SCENES_SYSTEM.replace("{frame}", frame)
+        return system, SCENES_TASK.format(
             title=analysis.get("title", ""), era=analysis.get("era_setting", ""), safety=analysis.get("safety", ""),
             tokens=toks or "(none)", scenes="\n".join(lines), numbers=", ".join(str(s["n"]) for s in scenes))
 
-    def scene_prompts(self, analysis: dict, scenes: list[dict], batch: int = 0, log=print) -> dict[int, dict]:
+    def scene_prompts(self, analysis: dict, scenes: list[dict], batch: int = 0, log=print,
+                      aspect: str = "landscape") -> dict[int, dict]:
         if self.provider == "offline":
             return {s["n"]: offline_scene(s) for s in scenes}
         batch = batch or (10 if self.provider == "groq" else 25)   # Groq free tier: small requests
@@ -376,11 +386,11 @@ class Brain:
         for i in range(0, len(scenes), batch):
             chunk = scenes[i:i + batch]
             log(f"Writing prompts for scenes {chunk[0]['n']}–{chunk[-1]['n']}…")
-            sys_, task = self.scenes_prompt(analysis, chunk)
+            sys_, task = self.scenes_prompt(analysis, chunk, aspect)
             got = parse_scene_reply(self.ask(sys_, task, 6000, log=log))
             missing = [s for s in chunk if s["n"] not in got]
             if missing:  # one retry for scenes the model skipped
-                sys_, task = self.scenes_prompt(analysis, missing)
+                sys_, task = self.scenes_prompt(analysis, missing, aspect)
                 got.update(parse_scene_reply(self.ask(sys_, task, 6000, log=log)))
             out.update(got)
         return out
@@ -401,12 +411,14 @@ class Brain:
             f"Rewrite the image-generation prompt for scene {scene['n']} of "
             f"{analysis.get('title', 'this video')}.\n"
             f"Visual style: {analysis.get('visual_style', '')}\n"
+            "Text policy: no visible text, labels, numbers, logos or UI by default. Only a short English phrase "
+            "directly stated or accurately translated from the narration may appear when essential; never invent unrelated lettering.\n"
             f"Era / setting: {analysis.get('era_setting', '')}\n"
             f"Locked characters and locations:\n{tokens}\n"
             f"Scene narration: {scene.get('text', '')}\n"
             f"Current image prompt:\n{scene.get('image', '')}\n"
             f"User guidance: {feedback.strip() or '(none)'}\n\n"
-            "Create a meaningfully different, specific visual prompt that fits the narration, "
+            "Create a meaningfully different, specific text-free visual prompt that fits the narration, "
             "the established visual style, and the locked character descriptions. Preserve factual "
             "accuracy and any <KEY> character tokens. Do not change the narration. "
             "Return JSON only in this shape: "
@@ -510,14 +522,14 @@ _CAMS = ["SLOW PUSH-IN", "WIDE ESTABLISHING SHOT", "TRACKING SHOT", "CLOSE-UP", 
 
 def offline_scene(s: dict) -> dict:
     t = re.sub(r"\s+", " ", s["text"]).strip()
-    return {"image": f"A cinematic scene that visually depicts: {t[:300]}",
+    return {"image": f"A cinematic, text-free scene that visually depicts: {t[:300]}{VISIBLE_TEXT_POLICY}",
             "ctx": "Scene.", "shots": [{"camera": _CAMS[s["n"] % len(_CAMS)],
                                          "action": "Subtle natural movement in the scene as the camera moves."}]}
 
 
 def build_image_prompt(scene: dict, analysis: dict, expand) -> str:
     toks = {t["key"]: t["look"] for t in analysis.get("tokens", [])}
-    return f"{expand(scene['image'], toks)} {analysis.get('visual_style', '')}".strip()
+    return f"{expand(scene['image'], toks)} {analysis.get('visual_style', '')}{VISIBLE_TEXT_POLICY}".strip()
 
 
 def build_video_prompt(scene: dict, analysis: dict, preset: str, expand, shots_text) -> str:
@@ -525,4 +537,4 @@ def build_video_prompt(scene: dict, analysis: dict, preset: str, expand, shots_t
     motion = STYLE_PRESETS.get(preset, STYLE_PRESETS["photoreal"])["motion"]
     ctx = expand(scene.get("ctx", ""), toks)
     body = shots_text(scene.get("shots", []), scene["len"])
-    return f"{ctx}{CLOTHING_LOCK}\n{body}\n{motion.strip()}{SILENT_TAIL}".strip()
+    return f"{ctx}{CLOTHING_LOCK}\n{body}\n{motion.strip()}{SILENT_TAIL}{VISIBLE_TEXT_POLICY}".strip()

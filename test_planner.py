@@ -1,8 +1,25 @@
+import asyncio
+import importlib
+import importlib.util
+import sys
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import brain
 import planner
 import project
+
+_PACKAGE = "_videoexpress_test_package"
+_SPEC = importlib.util.spec_from_file_location(
+    _PACKAGE, Path(__file__).with_name("__init__.py"),
+    submodule_search_locations=[str(Path(__file__).parent)],
+)
+_MODULE = importlib.util.module_from_spec(_SPEC)
+sys.modules[_PACKAGE] = _MODULE
+_SPEC.loader.exec_module(_MODULE)
+screenplay = importlib.import_module(f"{_PACKAGE}.screenplay")
+pipeline = importlib.import_module(f"{_PACKAGE}.pipeline")
 
 
 class ExportPartitionTests(unittest.TestCase):
@@ -97,6 +114,68 @@ class ExportPartitionTests(unittest.TestCase):
                 self.assertTrue(brain.STYLE_PRESETS[key]["label"])
                 self.assertTrue(brain.STYLE_PRESETS[key]["style"])
                 self.assertTrue(brain.STYLE_PRESETS[key]["motion"])
+
+    def test_uploaded_audio_parts_preserve_transcript_and_measured_duration(self):
+        text = " ".join(["A sentence from the uploaded narration"] * 100)
+
+        parts = planner.source_audio_parts(text, 723.456)
+
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(part["source_audio"] for part in parts))
+        self.assertTrue(all(part["text"] for part in parts))
+        self.assertAlmostEqual(sum(part["duration"] for part in parts), 723.456, places=3)
+
+    def test_uploaded_audio_transcript_without_sentence_punctuation_is_split_safely(self):
+        parts = planner.source_audio_parts(" ".join(["unpunctuated narration"] * 400), 90)
+
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(part["text"]) <= 2200 for part in parts))
+
+    def test_visual_prompts_follow_selected_aspect_and_text_policy(self):
+        brain_client = brain.Brain({})
+        analysis = {"title": "Test", "tokens": [], "era_setting": "", "safety": ""}
+        scene = {"n": 1, "len": 5, "text": "A person enters a room."}
+
+        wide_system, _ = brain_client.scenes_prompt(analysis, [scene], "landscape")
+        tall_system, _ = brain_client.scenes_prompt(analysis, [scene], "vertical")
+        screenplay_system, screenplay_task = screenplay.screenplay_prompt("", "dialogue", 1, "photoreal", "vertical")
+        shots_system, _ = screenplay.shots_prompt({"tokens": [], "beats": []}, [1], 1, "vertical")
+
+        self.assertIn("16:9 landscape", wide_system)
+        self.assertIn("9:16 vertical", tall_system)
+        self.assertIn("gibberish", tall_system)
+        self.assertIn("9:16 vertical", screenplay_task)
+        self.assertIn("9:16 vertical", shots_system)
+        self.assertIn("text-free", screenplay_system.lower())
+
+    def test_pipeline_passes_project_aspect_to_scene_prompt_generation(self):
+        class FakeBrain:
+            provider = "groq"
+
+            def __init__(self):
+                self.aspect = None
+
+            def scene_prompts(self, analysis, scenes, batch, log, aspect="landscape"):
+                self.aspect = aspect
+                return {1: {"image": "A scene", "ctx": "", "shots": []}}
+
+        class FakeProject:
+            state = {
+                "stage": "planned",
+                "aspect": "vertical",
+                "analysis": {},
+                "scenes": [{"n": 1, "image": ""}],
+            }
+
+            def save(self):
+                pass
+
+        fake_brain = FakeBrain()
+        with patch.object(pipeline, "_brain", return_value=fake_brain), \
+                patch.object(pipeline.RUN, "log"):
+            asyncio.run(pipeline.step_prompts(FakeProject()))
+
+        self.assertEqual(fake_brain.aspect, "vertical")
 
 
 if __name__ == "__main__":

@@ -122,6 +122,8 @@ class Runner:
 
     async def browser(self) -> VideoExpress:
         s = load_settings()
+        if self.project:
+            s["aspect"] = self.project.state.get("aspect", "landscape")
         if self.ve and self.ve.ready and self.ve.page and not self.ve.page.is_closed():
             self.ve.s = s
             return self.ve
@@ -191,7 +193,9 @@ async def step_analyse(p: Project):
     s = load_settings()
     script = P.clean_script(p.state["script"])
     p.state["clean_script"] = script
-    est = P.estimate_seconds(script, float(s["wpm"]))
+    source_audio = p.state.get("source_audio_path")
+    est = (float(p.state.get("source_audio_duration") or SND.duration(source_audio))
+           if source_audio else P.estimate_seconds(script, float(s["wpm"])))
     if est > MAX_VIDEO_SECONDS:
         raise VEError(f"This script is about {est / 60:.1f} minutes; the maximum video length is 18 minutes. "
                       "Shorten the script before generating narration.")
@@ -200,22 +204,29 @@ async def step_analyse(p: Project):
     if est > MAX_EXPORT_SEGMENT_SECONDS:
         tts_limit = min(tts_limit, 1800)
         tts_soft = min(tts_soft, 1600, tts_limit)
-    parts = P.chunk_for_tts(script, tts_limit, tts_soft)
-    if not p.state.get("parts") or not any(x.get("audio") for x in p.state["parts"]):
-        p.state["parts"] = [{"k": i + 1, "text": t} for i, t in enumerate(parts)]
+    if source_audio:
+        if not Path(source_audio).is_file():
+            raise VEError("The uploaded narration audio file is missing from this project.")
+        if not p.state.get("parts") or not all(x.get("source_audio") for x in p.state["parts"]):
+            p.state["parts"] = P.source_audio_parts(script, est, tts_limit, tts_soft)
+        parts = [x["text"] for x in p.state["parts"]]
+    else:
+        parts = P.chunk_for_tts(script, tts_limit, tts_soft)
+        if not p.state.get("parts") or not any(x.get("audio") for x in p.state["parts"]):
+            p.state["parts"] = [{"k": i + 1, "text": t} for i, t in enumerate(parts)]
     p.state["estimate_s"] = round(est)
     RUN.log(f"Script: {len(P.sentences(script))} sentences, {len(parts)} narration parts, "
             f"about {est / 60:.1f} min of narration.")
     brain = _brain(s)
     if brain.provider == "manual":
-        sys_, task = brain.analysis_prompt(script, p.state["preset"])
+        sys_, task = brain.analysis_prompt(script, p.state["preset"], p.state.get("aspect", "landscape"))
         p.state["manual"] = {"step": "analysis", "prompt": sys_ + "\n\n" + task}
         p.save()
         RUN.log("Manual AI mode: copy the prompt shown in the app into Claude or ChatGPT, then paste the reply back.")
         return
     model = s.get({"groq": "groq_model", "gemini": "gemini_model", "claude": "claude_model"}.get(brain.provider, ""), "")
     RUN.log(f"Studying the script with {brain.provider} ({model})…")
-    a = await asyncio.to_thread(brain.analyse, script, p.state["preset"])
+    a = await asyncio.to_thread(brain.analyse, script, p.state["preset"], p.state.get("aspect", "landscape"))
     if brain.provider == "offline" or not a.get("title"):
         a["title"] = p.state["name"]
     p.state["analysis"] = a
@@ -238,7 +249,7 @@ def apply_manual(p: Project, reply: str):
         if missing:
             nxt = [s for s in p.state["scenes"] if not s.get("image")]
             b = _brain(load_settings())
-            sys_, task = b.scenes_prompt(p.state["analysis"], nxt[:40])
+            sys_, task = b.scenes_prompt(p.state["analysis"], nxt[:40], p.state.get("aspect", "landscape"))
             p.state["manual"] = {"step": "scenes", "prompt": sys_ + "\n\n" + task}
             p.save()
             return f"Saved {len(got)} scenes. {len(missing)} still need prompts - copy the new prompt."
@@ -249,7 +260,7 @@ def apply_manual(p: Project, reply: str):
         _store_screenplay(p, _extract_json(reply))
         b = _brain(load_settings())
         sys_, task = SP.shots_prompt(p.state["analysis"], [x["b"] for x in p.state["analysis"]["beats"]],
-                                     float(p.state.get("minutes", 3)))
+                                     float(p.state.get("minutes", 3)), p.state.get("aspect", "landscape"))
         p.state["manual"] = {"step": "shots", "prompt": sys_ + "\n\n" + task}
         p.save()
         return "Screenplay saved. Now copy the SHOTS prompt and paste its reply."
@@ -269,6 +280,22 @@ def apply_manual(p: Project, reply: str):
 
 
 async def step_narrate(p: Project):
+    if p.state.get("source_audio_path"):
+        source = Path(p.state["source_audio_path"])
+        if not source.is_file():
+            raise VEError("The uploaded narration audio file is missing from this project.")
+        duration = float(p.state.get("source_audio_duration") or SND.duration(source))
+        if duration <= 0 or duration > MAX_VIDEO_SECONDS:
+            raise VEError("Uploaded narration must be longer than zero and no more than 18 minutes.")
+        p.state["source_audio_duration"] = round(duration, 3)
+        p.state["narration_s"] = round(duration, 2)
+        if not p.state.get("parts") or not all(x.get("source_audio") for x in p.state["parts"]):
+            settings = load_settings()
+            p.state["parts"] = P.source_audio_parts(p.state.get("script", ""), duration,
+                                                    int(settings["tts_limit"]))
+        RUN.log(f"Using uploaded narration audio ({duration / 60:.2f} min); no synthetic voice will be generated.")
+        set_stage(p, "narrated")
+        return
     if is_dialogue(p):
         return await dlg_voices(p)
     if not stage_at_least(p, "analysed"):
@@ -352,13 +379,14 @@ async def step_prompts(p: Project):
         set_stage(p, "prompted")
         return
     if brain.provider == "manual":
-        sys_, task = brain.scenes_prompt(p.state["analysis"], todo[:40])
+        sys_, task = brain.scenes_prompt(p.state["analysis"], todo[:40], p.state.get("aspect", "landscape"))
         p.state["manual"] = {"step": "scenes", "prompt": sys_ + "\n\n" + task}
         p.save()
         RUN.log("Manual AI mode: copy the scene prompt into Claude or ChatGPT and paste the JSON reply back "
                 "(long scripts come in batches of 40 scenes).")
         return
-    got = await asyncio.to_thread(brain.scene_prompts, p.state["analysis"], todo, 0, RUN.log)
+    got = await asyncio.to_thread(brain.scene_prompts, p.state["analysis"], todo, 0, RUN.log,
+                                  aspect=p.state.get("aspect", "landscape"))
     _merge_prompts(p, got)
     left = [sc["n"] for sc in p.state["scenes"] if not sc.get("image")]
     if left:
@@ -425,7 +453,8 @@ async def dlg_screenplay(p: Project):
         source += "\n\nNotes: " + p.state["notes"]
     if p.state.get("formula"):
         source += "\n\n" + SW.formula_for_story(p.state["formula"])
-    sys_, task = SP.screenplay_prompt(source, p.state["story_type"], minutes, p.state["preset"])
+    sys_, task = SP.screenplay_prompt(source, p.state["story_type"], minutes, p.state["preset"],
+                                      p.state.get("aspect", "landscape"))
     if brain.provider in ("manual", "offline"):
         if brain.provider == "offline":
             raise VEError("Dialogue movies need an AI (Groq, Claude, Gemini or Manual) - Offline mode cannot write dialogue.")
@@ -449,7 +478,7 @@ async def dlg_screenplay(p: Project):
             raise Stop()
         part = beats[i:i + step]
         RUN.log(f"Writing shots and dialogue for beats {part[0]}–{part[-1]}…")
-        sys2, task2 = SP.shots_prompt(a, part, minutes)
+        sys2, task2 = SP.shots_prompt(a, part, minutes, p.state.get("aspect", "landscape"))
         got = await asyncio.to_thread(lambda: SP.parse_shots(brain.ask(sys2, task2, 6000, log=RUN.log), _keys(p)))
         for x in got:
             if x["b"] not in part:
@@ -687,11 +716,21 @@ async def step_render(p: Project):
     RUN.log("Every clip is rendered.")
 
 
+async def _apply_uploaded_narration(p: Project, ex: dict, video: Path):
+    source = p.state.get("source_audio_path")
+    if source and not ex.get("source_audio_applied"):
+        await asyncio.to_thread(SND.replace_audio, video, Path(source), video, RUN.log)
+        ex["source_audio_applied"] = True
+        ex["duration_s"] = round(SND.duration(video), 2)
+        p.state["export"] = ex
+        p.save()
+
+
 async def _assemble_long_video(p: Project, ve: VideoExpress, name: str, ex: dict):
     segment_limit = MAX_EXPORT_SEGMENT_SECONDS - 10
     dialogue = is_dialogue(p)
     try:
-        if dialogue:
+        if dialogue or p.state.get("source_audio_path"):
             groups = P.partition_scene_exports(p.state["scenes"], segment_limit)
         else:
             groups = P.partition_narration_exports(p.state["parts"], p.state["scenes"], segment_limit)
@@ -746,7 +785,7 @@ async def _assemble_long_video(p: Project, ve: VideoExpress, name: str, ex: dict
                         if sc.get("speaker") == "NARRATOR" and sc.get("audio", {}).get("id")]
                 if narr:
                     await ve.place_audio_at(narr)
-            else:
+            elif not p.state.get("source_audio_path"):
                 parts = p.state["parts"][segment["part_start"]:segment["part_end"]]
                 end_px = await ve.place_narration([part["audio"]["id"] for part in parts])
                 await ve.trim_video(end_px)
@@ -769,6 +808,8 @@ async def _assemble_long_video(p: Project, ve: VideoExpress, name: str, ex: dict
     final = await asyncio.to_thread(SND.concatenate, [Path(x["file"]) for x in segments], out, RUN.log)
     ex["file"] = str(final)
     ex["duration_s"] = round(SND.duration(final), 2)
+    if p.state.get("source_audio_path"):
+        await _apply_uploaded_narration(p, ex, final)
     ex["stitched"] = True
     p.state["export"] = ex
     set_stage(p, "exported")
@@ -787,6 +828,7 @@ async def step_assemble(p: Project):
                   if is_dialogue(p) else sum(float(part.get("duration") or 0) for part in p.state.get("parts", [])))
     if duration_s > MAX_EXPORT_SEGMENT_SECONDS:
         if ex.get("file") and Path(ex["file"]).is_file():
+            await _apply_uploaded_narration(p, ex, Path(ex["file"]))
             set_stage(p, "exported")
             RUN.log(f"✔ Joined video already exists: {ex['file']}")
             return
@@ -824,6 +866,9 @@ async def step_assemble(p: Project):
                     await ve.place_audio_at(narr)
                 end_px = bricks[-1]["left"] + bricks[-1]["width"]
                 p.save()
+            elif p.state.get("source_audio_path"):
+                end_px = bricks[-1]["left"] + bricks[-1]["width"]
+                RUN.log("Using the uploaded narration as the final audio track.")
             else:
                 RUN.log("Placing narration on track 2…")
                 end_px = await ve.place_narration([x["audio"]["id"] for x in p.state["parts"]])
@@ -845,6 +890,7 @@ async def step_assemble(p: Project):
     path = await asyncio.to_thread(download, ex["url"], dest, RUN.log)
     ex["file"] = str(path)
     p.state["export"] = ex
+    await _apply_uploaded_narration(p, ex, path)
     set_stage(p, "exported")
     RUN.log(f"✔ Video saved: {path}")
 
