@@ -36,6 +36,11 @@ def film_studio():
     return send_from_directory(STUDIO_STATIC, "studio.html")
 
 
+@app.get("/studio/vendor/<path:f>")
+def film_studio_vendor(f):
+    return send_from_directory(STUDIO_STATIC / "vendor", f)
+
+
 @app.get("/static/<path:f>")
 def static_files(f):
     return send_from_directory(STATIC, f)

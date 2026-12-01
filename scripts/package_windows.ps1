@@ -14,6 +14,7 @@ try {
     Get-ChildItem -Path $root -Filter "*.py" -File | Copy-Item -Destination $package
     Copy-Item (Join-Path $root "Static\index.html") $static
     Copy-Item (Join-Path $root "Static\studio.html") $static
+    Copy-Item (Join-Path $root "Static\vendor") (Join-Path $static "vendor") -Recurse
     @'
 from videoexpress_autocreator.main import main
 

@@ -2,7 +2,7 @@
 
 - [x] Add a local-first film project API and save/reopen storage without changing existing VideoExpress projects.
 - [x] Support AI screenplay/scene generation through the provider already configured in Settings, plus editable characters and scenes.
-- [x] Add an offline procedural preview and a local MP4 animatic export with clear silent-render limitations.
+- [x] Add a local interactive Three.js papercraft scene preview and a separate procedural MP4 animatic export with clear silent-render limitations.
 - [x] Add focused tests and setup/release documentation.
 - [x] Add a Windows executable build and GitHub Release workflow. A version tag (`v*`) publishes `VideoExpressAutoCreator.exe` to that GitHub Release; a manual workflow run provides the executable as a downloadable Actions artifact.
 

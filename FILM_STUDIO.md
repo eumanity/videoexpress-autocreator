@@ -6,11 +6,11 @@ The studio is a separate page at `/studio`; existing VideoExpress projects and t
 
 Create a film from a premise to get an editable local outline, or choose **Generate screenplay & scenes with AI**. AI generation uses the Groq, Gemini, or Claude provider and key already configured in AutoCreator Settings. Manual/offline providers do not generate AI screenplays; the local starter outline remains editable without an API key. Edit the screenplay, characters, action, dialogue, camera direction, lighting, and duration, then save.
 
-The scene preview is an offline, procedural paper-cutout-style 2D composition aid. It is not a Three.js renderer or a final 3D film. It runs without a network connection.
+The preview uses a vendored Three.js runtime and builds an interactive papercraft-style 3D set from each saved scene: location selects an interior, city, forest, rooftop, or landscape; action and dialogue select simple props; listed characters become low-poly paper-cutout figures; camera directions control framing and motion; and lighting notes set key-light color and direction. Drag the canvas to orbit and scroll to zoom. Scene and character edits update the preview before saving. Because Three.js is bundled locally, previewing needs no CDN or provider; the browser still needs WebGL support. A small Canvas 2D preview appears if WebGL is unavailable. The vendored Three.js license is in `Static/vendor/THREE-LICENSE.txt`.
 
 ## Local export
 
-**Render MP4** renders a 1280x720, 24 fps silent animatic locally using Pillow and FFmpeg. Films are limited to 120 seconds and 12 scenes. No narration, soundtrack, sound effects, or generated video footage are included. Install FFmpeg and make it available on `PATH`; Pillow must be installed in the app's Python environment. The MP4 is stored with its project and can be downloaded from the studio.
+**Render MP4** still uses a separate 1280x720, 24 fps 2D procedural animatic renderer via Pillow and FFmpeg. It does not record the Three.js preview. Films are limited to 120 seconds and 12 scenes. No narration, soundtrack, sound effects, or generated video footage are included. Install FFmpeg and make it available on `PATH`; Pillow must be installed in the app's Python environment. The MP4 is stored with its project and can be downloaded from the studio.
 
 ## Windows executable download on GitHub
 
